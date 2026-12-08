@@ -73,6 +73,10 @@ param(
     [string]$Model,
 
     [Parameter(ParameterSetName = 'Launch')]
+    [ValidateSet('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$ReasoningEffort = '',
+
+    [Parameter(ParameterSetName = 'Launch')]
     [switch]$IncludeOwnPullRequests,
 
     [Parameter(ParameterSetName = 'Launch')]
@@ -102,6 +106,7 @@ if ($PSBoundParameters.ContainsKey('IntervalSeconds')) { $parameters.IntervalSec
 if ($OperatorAlias) { $parameters.OperatorAlias = $OperatorAlias }
 if ($AgentName) { $parameters.ReviewerAgentName = $AgentName }
 if ($Model) { $parameters.ReviewerModel = $Model }
+if ($ReasoningEffort) { $parameters.ReviewerReasoningEffort = $ReasoningEffort }
 if ($IncludeOwnPullRequests) { $parameters.IncludeOwnPullRequests = $true }
 if ($SkipModelPreflight) { $parameters.SkipModelPreflight = $true }
 

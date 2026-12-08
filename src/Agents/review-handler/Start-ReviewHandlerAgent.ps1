@@ -112,6 +112,10 @@ param(
 
     [string]$Model,
 
+    # Optional Copilot CLI `--reasoning-effort`; '' omits the flag.
+    [ValidateSet('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$ReasoningEffort = '',
+
     [string]$Organization,
 
     [string]$RepositoryName,
@@ -3088,11 +3092,11 @@ function Invoke-HandlerCycle {
         $cycleSessionId = [guid]::NewGuid().ToString()
         Add-AgentHarnessLaunchedSessionId -StateDir $StateDir -SessionId $cycleSessionId
         $agencyArgs = Get-AgentCopilotArgs -AgentName $CopilotAgentName -Source $CopilotAgentSource `
-            -AllowTools $allowTools -DenyTools $denyTools -Model $modelArg -UseYolo:$Yolo -ResumeSessionId $resumeId -JsonOutput `
+            -AllowTools $allowTools -DenyTools $denyTools -Model $modelArg -ReasoningEffort $ReasoningEffort -UseYolo:$Yolo -ResumeSessionId $resumeId -JsonOutput `
             -SessionName $cycleSessionName -NewSessionId $cycleSessionId
         $freshAgencyArgs = if ($resumeId) {
             Get-AgentCopilotArgs -AgentName $CopilotAgentName -Source $CopilotAgentSource `
-                -AllowTools $allowTools -DenyTools $denyTools -Model $modelArg -UseYolo:$Yolo -JsonOutput `
+                -AllowTools $allowTools -DenyTools $denyTools -Model $modelArg -ReasoningEffort $ReasoningEffort -UseYolo:$Yolo -JsonOutput `
                 -SessionName $cycleSessionName -NewSessionId $cycleSessionId
         }
         else {

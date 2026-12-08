@@ -66,6 +66,8 @@ $script:AgentHarnessSupportedModels = @(
     "mai-code-1-flash-picker"
 )
 $script:AgentHarnessDefaultModelSentinel = "copilot-cli-default"
+# Copilot CLI `--reasoning-effort <level>` values. Empty means "do not pass the flag".
+$script:AgentHarnessReasoningEfforts = @("none", "minimal", "low", "medium", "high", "xhigh", "max")
 $script:AgentManualAuthorities = @{}
 $script:AgentLauncherWorker = $null
 $script:AgentEarlyBrokerSecret = $null
@@ -191,6 +193,18 @@ function Assert-AgentSupportedModel {
         throw "$Where : unsupported model id '$ModelId'. Allowed: $($allowed -join ', ')."
     }
     return $ModelId
+}
+
+function Assert-AgentReasoningEffort {
+    param(
+        [AllowEmptyString()][string]$ReasoningEffort,
+        [string]$Where = "reasoning effort"
+    )
+    if ([string]::IsNullOrEmpty($ReasoningEffort)) { return '' }
+    if ($script:AgentHarnessReasoningEfforts -cnotcontains $ReasoningEffort) {
+        throw "$Where : unsupported reasoning effort '$ReasoningEffort'. Allowed: $($script:AgentHarnessReasoningEfforts -join ', ')."
+    }
+    return $ReasoningEffort
 }
 
 # ---------------------------------------------------------------------------
@@ -549,6 +563,8 @@ function Get-AgentCopilotArgs {
         [string[]]$AllowTools = @(),
         [string[]]$DenyTools = @(),
         [string]$Model,
+        # Optional `--reasoning-effort <level>`; empty omits the flag. Validated against a fixed set.
+        [AllowEmptyString()][string]$ReasoningEffort = '',
         [string[]]$DisableMcpServers = @(),
         [switch]$DisableBuiltinMcps,
         [switch]$DisableDynamicSkillRetrieval,
@@ -596,6 +612,8 @@ function Get-AgentCopilotArgs {
         $validated = Assert-AgentSupportedModel -ModelId $Model -SupportedModels $SupportedModels -Where "Get-AgentCopilotArgs -Model"
         $engineArgs += @("--model", $validated)
     }
+    $effort = Assert-AgentReasoningEffort -ReasoningEffort $ReasoningEffort -Where "Get-AgentCopilotArgs -ReasoningEffort"
+    if ($effort) { $engineArgs += @("--reasoning-effort", $effort) }
     if ($ResumeSessionId) {
         if ($ResumeSessionId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
             throw "Get-AgentCopilotArgs: -ResumeSessionId '$ResumeSessionId' is not a valid session GUID."
@@ -2917,8 +2935,11 @@ function Assert-AgentManualWrapperPermissions {
         $option = $argv[$i]
         if ($options.ContainsKey($option)) { throw '[launch-failed] Repeated owned wrapper option.' }
         if ($option -cin @('-ConfigFile', '-StateDir', '-DurableStateRoot', '-LeaseRoot', '-AgentName',
-            '-OperatorAlias', '-OutputMode', '-IntervalSeconds', '-PullRequestId', '-Model')) {
+            '-OperatorAlias', '-OutputMode', '-IntervalSeconds', '-PullRequestId', '-Model', '-ReasoningEffort')) {
             if (++$i -ge $argv.Count) { throw '[launch-failed] Missing owned wrapper option value.' }
+            if ($option -ceq '-ReasoningEffort' -and $script:AgentHarnessReasoningEfforts -cnotcontains $argv[$i]) {
+                throw '[launch-failed] Invalid owned wrapper reasoning effort.'
+            }
             $options[$option] = $argv[$i]
         }
         elseif ($option -cin @('-Once', '-IncludeOwnPullRequests', '-EnableTeamsNotifications', '-EnableTeamsPrReferenceWrites', '-PreviewOnly') -or
@@ -7551,6 +7572,7 @@ Export-ModuleMember -Function @(
     "Get-AgentRequiredProperty",
     "Get-AgentDefaultModelSentinel",
     "Assert-AgentSupportedModel",
+    "Assert-AgentReasoningEffort",
     "Test-ParserValidity",
     "Get-OnceFinalExitCode",
     "Test-StrictJsonInt",

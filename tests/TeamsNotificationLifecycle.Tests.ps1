@@ -463,6 +463,9 @@ Describe 'manual wrapper notification argument inheritance' {
         $descriptor.launcherControl.automaticWorkers[0].arguments = @('-Model', '-EnableTeamsNotifications', '-EnableTeamsPrReferenceWrites')
         @(Get-ManualWrapperNotificationArguments -Role review-handler -RoleDescriptor @{ absoluteDenies = @() }) |
             Should -BeNullOrEmpty
+        $descriptor.launcherControl.automaticWorkers[0].arguments = @('-ReasoningEffort', '-EnableTeamsNotifications', '-EnableTeamsPrReferenceWrites')
+        @(Get-ManualWrapperNotificationArguments -Role review-handler -RoleDescriptor @{ absoluteDenies = @() }) |
+            Should -BeNullOrEmpty
     }
 }
 
@@ -512,6 +515,21 @@ Describe 'manual startup wrapper-permission authority' {
         { & $permissionModule { param($Role, $Descriptor, $Bound)
             Assert-AgentManualWrapperPermissions -Role $Role -Descriptor $Descriptor -BoundWrapperPermissions $Bound
         } $role $permissionDescriptor $boundPermissions } | Should -Throw '*launch-failed*'
+    }
+    It 'accepts a validated -ReasoningEffort option value and rejects anything else' {
+        $base = @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', 'C:\toolkit\handler.ps1')
+        $permissionDescriptor.launcherControl.automaticWorkers[0].arguments =
+            $base + @('-Model', 'claude-opus-5.5', '-ReasoningEffort', 'high', '-Once', '-EnableTeamsNotifications', '-EnableTeamsPrReferenceWrites')
+        { & $permissionModule { param($Descriptor, $Bound)
+            Assert-AgentManualWrapperPermissions -Role review-handler -Descriptor $Descriptor -BoundWrapperPermissions $Bound
+        } $permissionDescriptor $boundPermissions } | Should -Not -Throw
+        foreach ($bad in @('-EnableTeamsNotifications', 'HIGH', '')) {
+            $permissionDescriptor.launcherControl.automaticWorkers[0].arguments =
+                $base + @('-ReasoningEffort', $bad, '-EnableTeamsNotifications', '-EnableTeamsPrReferenceWrites')
+            { & $permissionModule { param($Descriptor, $Bound)
+                Assert-AgentManualWrapperPermissions -Role review-handler -Descriptor $Descriptor -BoundWrapperPermissions $Bound
+            } $permissionDescriptor $boundPermissions } | Should -Throw '*launch-failed*' -Because "'$bad' is not a reasoning effort"
+        }
     }
     It 'accepts a complete preview ceiling but never manufactures a preview authority' {
         $boundPermissions = @{ EnableTeamsNotifications = $false; EnableTeamsPrReferenceWrites = $false; PreviewOnly = $true }

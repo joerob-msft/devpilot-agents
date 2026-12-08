@@ -398,14 +398,17 @@ function Invoke-AgentModelPreflight {
     #>
     param(
         [Parameter(Mandatory)][string]$Model,
+        [AllowEmptyString()][string]$ReasoningEffort = '',
         [string]$AgencyPath = 'agency',
-        [int]$TimeoutSeconds = 120,
+        [int]$TimeoutSeconds = 180,
         [scriptblock]$Launcher
     )
     # `--name` is accepted only for a brand-new session created by `--session-id=<new-uuid>`;
     # without it Agency resolves an existing session and Copilot exits 1 before answering.
-    $arguments = @('copilot', '--', '-p', 'Reply with the single word OK', '--model', $Model,
-        '--name=[DevPilot] model preflight', "--session-id=$([Guid]::NewGuid().ToString())")
+    $arguments = @('copilot', '--', '-p', 'Reply with the single word OK', '--model', $Model)
+    $effort = Assert-AgentReasoningEffort -ReasoningEffort $ReasoningEffort -Where 'model preflight'
+    if ($effort) { $arguments += @('--reasoning-effort', $effort) }
+    $arguments += @('--name=[DevPilot] model preflight', "--session-id=$([Guid]::NewGuid().ToString())")
     $workDir = Join-Path ([IO.Path]::GetTempPath()) ("devpilot-preflight-" + [Guid]::NewGuid().ToString('N'))
     try {
         [IO.Directory]::CreateDirectory($workDir) | Out-Null
@@ -436,15 +439,15 @@ function Invoke-AgentModelPreflight {
         }
         if ($run -isnot [System.Collections.IDictionary]) { throw 'preflight launcher returned no result' }
         if ([bool]$run['TimedOut']) {
-            return @{ Succeeded = $false; ExitCode = -1; FailureDetail = "timed out after $TimeoutSeconds s" }
+            return @{ Succeeded = $false; TimedOut = $true; ExitCode = -1; FailureDetail = "timed out after $TimeoutSeconds s" }
         }
-        if ([int]$run['ExitCode'] -eq 0) { return @{ Succeeded = $true; ExitCode = 0; FailureDetail = '' } }
+        if ([int]$run['ExitCode'] -eq 0) { return @{ Succeeded = $true; TimedOut = $false; ExitCode = 0; FailureDetail = '' } }
         $detail = Get-AgentFailureDetail -StdErr ([string]$run['StdErr']) -StdOut ([string]$run['StdOut']) `
             -FallbackReason "exit code $($run['ExitCode'])"
-        return @{ Succeeded = $false; ExitCode = [int]$run['ExitCode']; FailureDetail = $detail }
+        return @{ Succeeded = $false; TimedOut = $false; ExitCode = [int]$run['ExitCode']; FailureDetail = $detail }
     }
     catch {
-        return @{ Succeeded = $false; ExitCode = -1; FailureDetail = (Get-AgentFailureDetail -FallbackReason $_.Exception.Message) }
+        return @{ Succeeded = $false; TimedOut = $false; ExitCode = -1; FailureDetail = (Get-AgentFailureDetail -FallbackReason $_.Exception.Message) }
     }
     finally { Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -523,27 +526,52 @@ function Get-AgentCandidateHold {
     return $null
 }
 
+function Get-AgentModelPlanLabel {
+    <# "claude-opus-5.5" or "claude-opus-5.5 (reasoning: high)" for launch-plan display. #>
+    param([AllowEmptyString()][string]$Model = '', [AllowEmptyString()][string]$ReasoningEffort = '')
+    $label = if ($Model) { $Model } else { 'Copilot CLI default' }
+    if ($ReasoningEffort) { $label += " (reasoning: $ReasoningEffort)" }
+    return $label
+}
+
 function Get-AgentModelPreflightPlanLine {
     param([string[]]$Models = @(), [switch]$Skip)
     $distinct = @($Models | Where-Object { $_ } | Select-Object -Unique)
     if ($Skip) { return '  Model preflight     : skipped (-SkipModelPreflight)' }
     if ($distinct.Count -eq 0) { return '  Model preflight     : none (no automatic roles)' }
-    return "  Model preflight     : will verify $($distinct -join ', ') before starting agents"
+    return "  Model preflight     : will verify $($distinct -join ', ') before starting agents (a probe that is still starting at the timeout warns and continues)"
 }
 
 function Assert-AgentModelPreflight {
-    <# Throws the operator-facing error for the first configured model that cannot answer. #>
+    <#
+        Throws the operator-facing error for the first configured model whose probe EXITS with a
+        failure (unsupported model, auth error). A probe still running at the deadline is slow
+        Agency/Copilot cold start, not a model verdict: it is killed, warned about, and launch continues.
+        -ReasoningEfforts is parallel to -Models; each distinct model/effort pair is probed once.
+    #>
     param(
         [string[]]$Models = @(),
+        [AllowEmptyString()][string[]]$ReasoningEfforts = @(),
         [string]$AgencyPath = 'agency',
-        [int]$TimeoutSeconds = 120,
+        [int]$TimeoutSeconds = 180,
         [scriptblock]$Launcher
     )
-    foreach ($model in @($Models | Where-Object { $_ } | Select-Object -Unique)) {
-        $probe = Invoke-AgentModelPreflight -Model $model -AgencyPath $AgencyPath -TimeoutSeconds $TimeoutSeconds -Launcher $Launcher
-        if (-not $probe.Succeeded) {
-            throw "DevPilot model preflight failed for model '$model': $($probe.FailureDetail). Choose a supported model (copilot --help) or pass -SkipModelPreflight."
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $modelList = @($Models)
+    $effortList = @($ReasoningEfforts)
+    for ($i = 0; $i -lt $modelList.Count; $i++) {
+        $model = [string]$modelList[$i]
+        if (-not $model) { continue }
+        $effort = if ($i -lt $effortList.Count) { [string]$effortList[$i] } else { '' }
+        if (-not $seen.Add("$model|$effort")) { continue }
+        $label = Get-AgentModelPlanLabel -Model $model -ReasoningEffort $effort
+        $probe = Invoke-AgentModelPreflight -Model $model -ReasoningEffort $effort -AgencyPath $AgencyPath -TimeoutSeconds $TimeoutSeconds -Launcher $Launcher
+        if ($probe.Succeeded) { continue }
+        if ($probe.TimedOut) {
+            Write-Warning "Model preflight for '$label' did not answer within $TimeoutSeconds s (slow Copilot/Agency startup); continuing. Agent health will report real model failures."
+            continue
         }
+        throw "DevPilot model preflight failed for model '$label': $($probe.FailureDetail). Choose a supported model (copilot --help) or pass -SkipModelPreflight."
     }
 }
 
@@ -551,7 +579,7 @@ Export-ModuleMember -Function @(
     'Get-AgentFailureDetail', 'Get-AgentDeniedToolCall', 'Get-AgentFailureKind', 'New-AgentHealthState', 'Read-AgentHealthState',
     'Write-AgentHealthState', 'Get-AgentStuckBackoffSeconds', 'Update-AgentHealthState',
     'Get-AgentHealthStuckRetryUtc', 'Get-AgentHealthAlertText', 'Read-AgentSkippedPrs',
-    'Test-AgentPrOperatorSkipped', 'Invoke-AgentModelPreflight', 'Get-AgentModelPreflightPlanLine',
+    'Test-AgentPrOperatorSkipped', 'Invoke-AgentModelPreflight', 'Get-AgentModelPlanLabel', 'Get-AgentModelPreflightPlanLine',
     'Assert-AgentModelPreflight', 'Add-AgentWorkFailureFields', 'Get-AgentHealthEventMessage',
     'Get-AgentCandidateHold'
 )

@@ -153,13 +153,44 @@ Describe 'model preflight' {
     }
     It 'reports timeouts and describes the plan line, including skip' {
         $launcher = { param($Path, $Arguments, $WorkDir, $Timeout) @{ ExitCode = -1; TimedOut = $true } }
-        (Invoke-AgentModelPreflight -Model 'm' -TimeoutSeconds 5 -Launcher $launcher).FailureDetail | Should -Be 'timed out after 5 s'
-        Get-AgentModelPreflightPlanLine -Models @('a', 'b', 'a') | Should -BeExactly '  Model preflight     : will verify a, b before starting agents'
+        $probe = Invoke-AgentModelPreflight -Model 'm' -TimeoutSeconds 5 -Launcher $launcher
+        $probe.FailureDetail | Should -Be 'timed out after 5 s'
+        $probe.TimedOut | Should -BeTrue
+        Get-AgentModelPreflightPlanLine -Models @('a', 'b', 'a') | Should -BeExactly '  Model preflight     : will verify a, b before starting agents (a probe that is still starting at the timeout warns and continues)'
         Get-AgentModelPreflightPlanLine -Models @('a') -Skip | Should -BeExactly '  Model preflight     : skipped (-SkipModelPreflight)'
+    }
+    It 'warns and continues when a probe is still starting at the deadline' {
+        $launcher = { param($Path, $Arguments, $WorkDir, $Timeout) @{ ExitCode = -1; TimedOut = $true } }
+        $warnings = @(Assert-AgentModelPreflight -Models @('m1') -ReasoningEfforts @('high') -TimeoutSeconds 7 -Launcher $launcher 3>&1)
+        @($warnings).Count | Should -Be 1
+        [string]$warnings[0] | Should -BeExactly "Model preflight for 'm1 (reasoning: high)' did not answer within 7 s (slow Copilot/Agency startup); continuing. Agent health will report real model failures."
+    }
+    It 'passes reasoning effort to the probe, probes each distinct pair once, and rejects unknown levels' {
+        $box = @{ Calls = [Collections.Generic.List[string]]::new() }
+        $launcher = { param($Path, $Arguments, $WorkDir, $Timeout) $box.Calls.Add(($Arguments -join ' ')); @{ ExitCode = 0; StdOut = 'OK'; StdErr = '' } }.GetNewClosure()
+        Assert-AgentModelPreflight -Models @('m1', 'm1', 'm1') -ReasoningEfforts @('high', 'high', '') -Launcher $launcher
+        $box.Calls.Count | Should -Be 2
+        $box.Calls[0] | Should -Match '--model m1 --reasoning-effort high --name='
+        $box.Calls[1] | Should -Not -Match 'reasoning-effort'
+        { Invoke-AgentModelPreflight -Model 'm1' -ReasoningEffort 'turbo' -Launcher $launcher } | Should -Throw '*unsupported reasoning effort*'
+        $box.Calls.Count | Should -Be 2 -Because 'an invalid effort never reaches a process'
+    }
+    It 'still fails hard when a probe with reasoning effort exits non-zero' {
+        $launcher = { param($Path, $Arguments, $WorkDir, $Timeout) @{ ExitCode = 1; StdOut = ''; StdErr = 'Error: No supported model available' } }
+        { Assert-AgentModelPreflight -Models @('m1') -ReasoningEfforts @('max') -Launcher $launcher } |
+            Should -Throw "DevPilot model preflight failed for model 'm1 (reasoning: max)': Error: No supported model available.*"
+    }
+    It 'labels models with reasoning effort for the launch plan' {
+        Get-AgentModelPlanLabel -Model 'claude-opus-5.5' -ReasoningEffort 'high' | Should -BeExactly 'claude-opus-5.5 (reasoning: high)'
+        Get-AgentModelPlanLabel -Model 'claude-opus-5.5' | Should -BeExactly 'claude-opus-5.5'
     }
     It 'is wired into Watch after ShouldProcess with a -SkipModelPreflight opt-out' {
         $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\tools\Watch-DevPilotAgents.ps1') -Raw
         $source | Should -Match '\[switch\]\$SkipModelPreflight'
+        $source | Should -Match '-ReasoningEfforts @\(\$preflightTargets'
+        $source | Should -Match '-TimeoutSeconds 180'
+        $source | Should -Match 'Models              : '
+        $source | Should -Match 'Get-AgentModelPlanLabel -Model \$_\.Model -ReasoningEffort \$_\.ReasoningEffort'
         $source.IndexOf('Assert-AgentModelPreflight') | Should -BeGreaterThan $source.IndexOf('$PSCmdlet.ShouldProcess(')
         $validated = $source.IndexOf("Assert-AgentSupportedModel -ModelId `$model -Where 'model preflight'")
         $validated | Should -BeGreaterThan -1

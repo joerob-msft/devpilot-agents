@@ -1396,7 +1396,7 @@ function Get-ManualWrapperNotificationArguments {
     $switches = @()
     for ($i = 0; $i -lt $ownedArguments.Count; $i++) {
         if ($ownedArguments[$i] -cin @('-File', '-ConfigFile', '-StateDir', '-DurableStateRoot', '-LeaseRoot',
-            '-AgentName', '-OperatorAlias', '-OutputMode', '-IntervalSeconds', '-PullRequestId', '-Model')) { $i++; continue }
+            '-AgentName', '-OperatorAlias', '-OutputMode', '-IntervalSeconds', '-PullRequestId', '-Model', '-ReasoningEffort')) { $i++; continue }
         $switches += $ownedArguments[$i]
     }
     if ($switches -ccontains '-PreviewOnly' -or $switches -cnotcontains '-EnableTeamsNotifications') { return }
@@ -1444,9 +1444,13 @@ function Initialize-BrokerLauncherControl {
             $option = $argv[$i]
             if ($values.ContainsKey($option)) { throw '[launcher-control-invalid] Repeated automatic option.' }
             if ($option -cin @('-ConfigFile', '-StateDir', '-DurableStateRoot', '-LeaseRoot', '-AgentName',
-                    '-OperatorAlias', '-OutputMode', '-IntervalSeconds', '-PullRequestId', '-Model')) {
+                    '-OperatorAlias', '-OutputMode', '-IntervalSeconds', '-PullRequestId', '-Model', '-ReasoningEffort')) {
                 $i++
                 if ($i -ge $argv.Count) { throw '[launcher-control-invalid] Missing automatic option value.' }
+                if ($option -ceq '-ReasoningEffort' -and
+                    $argv[$i] -cnotin @('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')) {
+                    throw '[launcher-control-invalid] Invalid automatic reasoning effort.'
+                }
                 $values[$option] = $argv[$i]
             }
             elseif ($option -cin @('-Once', '-IncludeOwnPullRequests', '-EnableTeamsNotifications', '-EnableTeamsPrReferenceWrites', '-PreviewOnly') -or

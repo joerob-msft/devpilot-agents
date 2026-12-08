@@ -171,6 +171,10 @@ param(
 
     [string]$Model,
 
+    # Optional Copilot CLI `--reasoning-effort` for this agent's primary model; '' omits the flag.
+    [ValidateSet('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$ReasoningEffort = '',
+
     [string]$Organization,
 
     [string]$RepositoryName,
@@ -6112,12 +6116,14 @@ function Invoke-ReviewerPullRequest {
     $argsFactory = {
         param([string]$RequestedModel)
         $modelArg = if ($RequestedModel -eq (Get-AgentDefaultModelSentinel)) { $null } else { $RequestedModel }
+        # The operator's effort targets the primary model; other panel seats keep their own default.
+        $effortArg = if ($RequestedModel -ceq $EffectiveModel) { $ReasoningEffort } else { '' }
         # Every launch is a NEW session: pre-assign and record its ID so it is never resolved
         # as a coding session for the PR branch.
         $cycleSessionId = [guid]::NewGuid().ToString()
         Add-AgentHarnessLaunchedSessionId -StateDir $StateDir -SessionId $cycleSessionId
         Get-AgentCopilotArgs -AgentName $CopilotAgentName -Source $CopilotAgentSource `
-            -AllowTools $allowTools -DenyTools $denyTools -Model $modelArg `
+            -AllowTools $allowTools -DenyTools $denyTools -Model $modelArg -ReasoningEffort $effortArg `
             -DisableMcpServers $DisabledMcpServers -DisableBuiltinMcps `
             -DisableDynamicSkillRetrieval -DisableDelegation -JsonOutput `
             -SessionName (Get-AgentHarnessCycleSessionName -Role reviewer -PullRequestId $prId) `
