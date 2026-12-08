@@ -15,6 +15,31 @@ Describe 'Pre-assigned cycle session IDs' {
         { Get-AgentCopilotArgs -NewSessionId 'not-a-guid' } | Should -Throw
     }
 
+    It 'passes --reasoning-effort only when set and rejects unknown levels' {
+        $with = Get-AgentCopilotArgs -Model 'claude-opus-5.5' -ReasoningEffort 'high'
+        $index = [array]::IndexOf($with, '--reasoning-effort')
+        $index | Should -BeGreaterThan $with.IndexOf('--')
+        $with[$index + 1] | Should -BeExactly 'high'
+        @(Get-AgentCopilotArgs -Model 'claude-opus-5.5') | Should -Not -Contain '--reasoning-effort'
+        @(Get-AgentCopilotArgs -Model 'claude-opus-5.5' -ReasoningEffort '') | Should -Not -Contain '--reasoning-effort'
+        { Get-AgentCopilotArgs -ReasoningEffort '--yolo' } | Should -Throw '*unsupported reasoning effort*'
+        { Get-AgentCopilotArgs -ReasoningEffort 'HIGH' } | Should -Throw '*unsupported reasoning effort*'
+    }
+
+    It 'rejects invalid reasoning effort at every launch entry point' {
+        foreach ($script in @('tools\Watch-DevPilotAgents.ps1', 'tools\Watch-DevPilotReviewer.ps1', 'tools\Watch-DevPilotReviewHandler.ps1',
+                'src\Agents\reviewer\Start-ReviewerAgent.ps1', 'src\Agents\review-handler\Start-ReviewHandlerAgent.ps1')) {
+            $command = Get-Command (Join-Path $PSScriptRoot "..\$script")
+            $names = @($command.Parameters.Keys | Where-Object { $_ -like '*ReasoningEffort' })
+            $names.Count | Should -BeGreaterThan 0 -Because $script
+            foreach ($name in $names) {
+                $set = @($command.Parameters[$name].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] })
+                $set.Count | Should -Be 1 -Because "$script -$name"
+                @($set[0].ValidValues) | Should -BeExactly @('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+            }
+        }
+    }
+
     It 'records bounded IDs and reads them from sibling state folders' {
         $watch = Join-Path $TestDrive 'watch'
         $reviewer = Join-Path $watch 'reviewer'

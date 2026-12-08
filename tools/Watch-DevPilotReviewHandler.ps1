@@ -76,6 +76,10 @@ param(
     [string]$Model,
 
     [Parameter(ParameterSetName = 'Launch')]
+    [ValidateSet('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$ReasoningEffort = '',
+
+    [Parameter(ParameterSetName = 'Launch')]
     [switch]$SkipModelPreflight
 )
 
@@ -103,6 +107,7 @@ if ($PSBoundParameters.ContainsKey('IntervalSeconds')) { $parameters.IntervalSec
 if ($OperatorAlias) { $parameters.OperatorAlias = $OperatorAlias }
 if ($AgentName) { $parameters.ReviewHandlerAgentName = $AgentName }
 if ($Model) { $parameters.ReviewHandlerModel = $Model }
+if ($ReasoningEffort) { $parameters.ReviewHandlerReasoningEffort = $ReasoningEffort }
 if ($SkipModelPreflight) { $parameters.SkipModelPreflight = $true }
 
 & (Join-Path $PSScriptRoot 'Watch-DevPilotAgents.ps1') @parameters

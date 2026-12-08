@@ -398,11 +398,21 @@ without retrying.
 Before starting agents, a real (non `-WhatIf`) launch runs a one-shot model
 preflight: for each distinct `-ReviewerModel`/`-ReviewHandlerModel` it runs
 `agency copilot -- -p "Reply with the single word OK" --model <m>` from an
-empty temp directory with a 120-second timeout, and stops with
-`DevPilot model preflight failed for model '<m>': <detail>` when the model
-cannot answer (for example `Error: No supported model available`). The launch
-plan shows which models will be verified; pass `-SkipModelPreflight` to opt
+empty temp directory with a 180-second timeout, and stops with
+`DevPilot model preflight failed for model '<m>': <detail>` when the probe
+exits with a failure (for example `Error: No supported model available`). A
+probe still starting at the deadline is slow Agency/Copilot cold start, not a
+model verdict: it is stopped, a warning is printed, and the launch continues
+(agent health reports real model failures). The launch plan shows each role's
+model and which models will be verified; pass `-SkipModelPreflight` to opt
 out.
+
+`-ReviewerReasoningEffort` / `-ReviewHandlerReasoningEffort` (`none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, `max`; default empty = Copilot's
+own default) pass `--reasoning-effort <level>` to that role's Copilot cycles
+and to its preflight probe, for example
+`-ReviewerModel claude-opus-5.5 -ReviewerReasoningEffort high`. Supported
+levels depend on the model.
 
 Errors surface instead of hiding in transcripts. A failed or deferred
 `work.completed` event carries `failureDetail` (the child's last `Error:` line,

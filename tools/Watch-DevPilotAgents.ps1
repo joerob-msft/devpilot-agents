@@ -177,6 +177,16 @@ param(
     [Parameter(ParameterSetName = 'Launch')]
     [string]$ReviewHandlerModel = 'claude-opus-5.5',
 
+    # Optional Copilot CLI `--reasoning-effort` per role; '' (default) omits the flag. Supported
+    # levels depend on the model.
+    [Parameter(ParameterSetName = 'Launch')]
+    [ValidateSet('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$ReviewerReasoningEffort = '',
+
+    [Parameter(ParameterSetName = 'Launch')]
+    [ValidateSet('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+    [string]$ReviewHandlerReasoningEffort = '',
+
     # Skips the one-shot "can this model answer?" probe run before agents start.
     [Parameter(ParameterSetName = 'Launch')]
     [switch]$SkipModelPreflight,
@@ -947,10 +957,13 @@ Write-Host "  Automatic roles     : $(if ($automaticRoleNames.Count -gt 0) { $au
 Write-Host "  Manual (broker) roles: $(if ($manualRoleNames.Count -gt 0) { $manualRoleNames -join ', ' } else { 'none' })"
 Write-Host "  Cycling             : $(if ($launch.Continuous) { "continuous, every $IntervalSeconds second(s)" } else { 'one cycle' })"
 Write-Host "  Watch state root    : $StateDir"
-$preflightModels = @(@(
-        $(if ($launchReviewer) { $ReviewerModel })
-        $(if ($launchReviewHandler) { $ReviewHandlerModel })
-    ) | Where-Object { $_ } | Select-Object -Unique)
+$preflightTargets = @(@(
+        $(if ($launchReviewer) { [pscustomobject]@{ Role = 'reviewer'; Model = $ReviewerModel; ReasoningEffort = $ReviewerReasoningEffort } })
+        $(if ($launchReviewHandler) { [pscustomobject]@{ Role = 'review-handler'; Model = $ReviewHandlerModel; ReasoningEffort = $ReviewHandlerReasoningEffort } })
+    ) | Where-Object { $_ -and $_.Model })
+$preflightModels = @($preflightTargets | ForEach-Object Model | Select-Object -Unique)
+$modelPlanParts = @($preflightTargets | ForEach-Object { "$($_.Role) $(Get-AgentModelPlanLabel -Model $_.Model -ReasoningEffort $_.ReasoningEffort)" })
+Write-Host "  Models              : $(if ($modelPlanParts.Count -gt 0) { $modelPlanParts -join '; ' } else { 'none (no automatic roles)' })"
 Write-Host (Get-AgentModelPreflightPlanLine -Models $preflightModels -Skip:$SkipModelPreflight)
 Write-Host "  Copilot canvas      : $($launch.CanvasBridgeNotice -replace '^canvas: ', '')"
 Write-Host "  Enabled writes      : $(if ($enabledWrites.Count -gt 0) { $enabledWrites -join '; ' } else { 'none' })"
@@ -972,8 +985,10 @@ if (-not $SkipModelPreflight -and $preflightModels.Count -gt 0) {
     # Validate before launching anything: a value such as '--yolo' must never reach the CLI as a flag.
     foreach ($model in $preflightModels) { [void](Assert-AgentSupportedModel -ModelId $model -Where 'model preflight') }
     $preflightAgency = (Get-Command agency -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    Write-Host "Model preflight: verifying $($preflightModels -join ', ')..." -ForegroundColor DarkGray
-    Assert-AgentModelPreflight -Models $preflightModels -AgencyPath $preflightAgency -TimeoutSeconds 120
+    Write-Host "Model preflight: verifying $(@($preflightTargets | ForEach-Object { Get-AgentModelPlanLabel -Model $_.Model -ReasoningEffort $_.ReasoningEffort } | Select-Object -Unique) -join ', ')..." -ForegroundColor DarkGray
+    Assert-AgentModelPreflight -Models @($preflightTargets | ForEach-Object Model) `
+        -ReasoningEfforts @($preflightTargets | ForEach-Object { [string]$_.ReasoningEffort }) `
+        -AgencyPath $preflightAgency -TimeoutSeconds 180
 }
 
 # ---------------------------------------------------------------------------
@@ -1105,6 +1120,7 @@ if ($launchReviewer) {
         AgentName = $ReviewerAgentName
         PullRequestId = $ReviewerPullRequestId
         Model = $ReviewerModel
+        ReasoningEffort = $ReviewerReasoningEffort
         IncludeOwn = [bool]$IncludeOwnPullRequests
         Capabilities = @($launch.Reviewer.AutomaticCapabilities)
         TeamsNotifications = $launch.ReviewerTeamsNotifications
@@ -1120,6 +1136,7 @@ if ($launchReviewHandler) {
         AgentName = $ReviewHandlerAgentName
         PullRequestId = $ReviewHandlerPullRequestId
         Model = $ReviewHandlerModel
+        ReasoningEffort = $ReviewHandlerReasoningEffort
         IncludeOwn = $false
         Capabilities = @($launch.ReviewHandler.AutomaticCapabilities)
         TeamsNotifications = $launch.ReviewHandlerTeamsNotifications
@@ -1150,6 +1167,9 @@ try {
         }
         if ($spec.PullRequestId -gt 0) { $childArguments += @('-PullRequestId', [string]$spec.PullRequestId) }
         if ($spec.Model) { $childArguments += @('-Model', $spec.Model) }
+        if ($spec.ReasoningEffort) {
+            $childArguments += @('-ReasoningEffort', (Assert-AgentReasoningEffort -ReasoningEffort $spec.ReasoningEffort -Where "$($spec.Role) reasoning effort"))
+        }
         if ($spec.IncludeOwn) { $childArguments += '-IncludeOwnPullRequests' }
         # Both the automatic capability set and the Teams opt-in come from the one resolved launch
         # policy (Resolve-WatchLaunchPolicy), which has already applied Golden's defaults and the
